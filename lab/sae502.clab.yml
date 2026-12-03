@@ -14,6 +14,14 @@ topology:
       image: alpine:3.20
 
   nodes:
+    # le poste de controle Ansible, avec le projet monte dedans
+    ansible:
+      kind: linux
+      image: sae502-ansible:1.0
+      mgmt-ipv4: 172.20.20.10
+      binds:
+        - ..:/projet
+      cmd: sleep infinity
     # les deux switchs du local (pas en stack)
     z1-l2-1:
       kind: arista_ceos
