@@ -1,0 +1,14 @@
+# Secrets (ne jamais pousser)
+.vault_pass
+*.vault_pass
+
+# Images et fichiers générés par containerlab
+*.tar
+*.tar.xz
+lab/clab-*/
+.lab.yml.bak
+
+# Divers
+*.retry
+__pycache__/
+.venv/

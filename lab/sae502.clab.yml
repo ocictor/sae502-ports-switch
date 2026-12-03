@@ -1,0 +1,36 @@
+# Topologie du projet : un local fictif Z1-L2 avec deux switchs
+# et quelques postes branches dessus
+name: sae502
+
+mgmt:
+  network: sae502-mgmt
+  ipv4-subnet: 172.20.20.0/24
+
+topology:
+  kinds:
+    arista_ceos:
+      image: arista/ceos:4.34.9.2M
+    linux:
+      image: alpine:3.20
+
+  nodes:
+    # les deux switchs du local (pas en stack)
+    z1-l2-1:
+      kind: arista_ceos
+      mgmt-ipv4: 172.20.20.11
+    z1-l2-2:
+      kind: arista_ceos
+      mgmt-ipv4: 172.20.20.12
+
+    # des postes pour avoir des ports connectes
+    pc1:
+      kind: linux
+    imprimante1:
+      kind: linux
+    pc2:
+      kind: linux
+
+  links:
+    - endpoints: ["z1-l2-1:eth1", "pc1:eth1"]
+    - endpoints: ["z1-l2-1:eth2", "imprimante1:eth1"]
+    - endpoints: ["z1-l2-2:eth1", "pc2:eth1"]
