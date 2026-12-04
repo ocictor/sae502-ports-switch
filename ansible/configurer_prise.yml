@@ -1,0 +1,286 @@
+---
+# Configure une prise : a lancer avec
+# ansible-playbook configurer_prise.yml -e "prise=HN.A.2.125 type=imprimante" --ask-vault-pass
+# (local=... permet de forcer le local si besoin)
+
+- name: Verifier la demande et controler le fichier Excel
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/locaux.yml
+
+  tasks:
+    - name: Verifier que la demande est complete
+      ansible.builtin.assert:
+        that:
+          - prise is defined
+          - prise | upper is match('^H[NB]\.[A-Z0-9]+\.[0-9]+\.[0-9]+$')
+          - type is defined
+          - type in ['pc', 'imprimante', 'telephone', 'wifi']
+        fail_msg: "Prise au format Hx.y.z.www (ex : HN.A.2.105) et type pc, imprimante, telephone ou wifi"
+
+    - name: Trouver le local a partir de la prise
+      ansible.builtin.set_fact:
+        local: "{{ locaux[(prise | upper).split('.')[0:3] | join('.')] }}"
+      when:
+        - local is not defined
+        - ((prise | upper).split('.')[0:3] | join('.')) in locaux
+
+    - name: Arreter si l'etage n'est pas dans la table des locaux
+      ansible.builtin.fail:
+        msg: "Aucun local connu pour {{ (prise | upper).split('.')[0:3] | join('.') }} : ajoute-le dans vars/locaux.yml ou precise local=..."
+      when: local is not defined
+
+    - name: Local utilise
+      ansible.builtin.debug:
+        msg: "Prise {{ prise | upper }} -> local {{ local }}"
+
+    - name: Mettre les switchs du local dans un groupe
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: switchs_du_local
+      loop: "{{ groups['switchs'] | select('match', (local | lower) ~ '-') | list }}"
+
+    - name: Controler le fichier Excel
+      ansible.builtin.include_role:
+        name: controle_excel
+
+- name: Afficher l'etat reel des ports en doublon
+  hosts: switchs_du_local
+  gather_facts: false
+
+  vars:
+    mes_doublons: "{{ hostvars['localhost'].doublons | default([]) | selectattr('switch', 'equalto', inventory_hostname) | list }}"
+
+  tasks:
+    - name: Recuperer l'etat des ports du switch
+      arista.eos.eos_command:
+        commands:
+          - command: show interfaces status
+            output: json
+      register: etat
+      when: mes_doublons | length > 0
+
+    - name: Faire la correspondance entre les noms normalises et les vrais ports
+      ansible.builtin.set_fact:
+        ports: "{{ ports | default({}) | combine({(item.key | normaliser_interface): item.key}) }}"
+      loop: "{{ etat.stdout[0].interfaceStatuses | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - mes_doublons | length > 0
+        - item.key is match('Ethernet')
+
+    - name: Lire la configuration actuelle du port en doublon
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ ports[item.interface | normaliser_interface] }}"
+      register: config_port
+      loop: "{{ mes_doublons }}"
+      loop_control:
+        label: "{{ item.interface }}"
+
+    - name: Afficher le doublon
+      ansible.builtin.debug:
+        msg:
+          - "DOUBLON : la prise {{ item.item.prise }} est deja notee sur {{ inventory_hostname }}"
+          - "Dans l'Excel : interface '{{ item.item.interface }}', vlan {{ item.item.vlan }}, details '{{ item.item.details }}' (ligne {{ item.item.ligne }})"
+          - "Sur le switch : {{ ports[item.item.interface | normaliser_interface] }}, statut {{ etat.stdout[0].interfaceStatuses[ports[item.item.interface | normaliser_interface]].linkStatus }}"
+          - "Config actuelle du port :"
+          - "{{ item.stdout_lines[0] }}"
+      loop: "{{ config_port.results }}"
+      loop_control:
+        label: "{{ item.item.interface }}"
+
+- name: Demander quoi faire en cas de doublon
+  any_errors_fatal: true
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Demander s'il faut continuer
+      ansible.builtin.pause:
+        prompt: "La prise {{ prise | upper }} est deja dans le fichier. Continuer quand meme ? (o/n)"
+      register: reponse
+      when: doublons | default([]) | length > 0
+
+    - name: Arreter si la reponse n'est pas oui
+      ansible.builtin.fail:
+        msg: "Arret demande, rien n'a ete modifie"
+      when:
+        - doublons | default([]) | length > 0
+        - reponse.user_input | lower != 'o'
+
+- name: Lister les ports libres sur chaque switch du local
+  hosts: switchs_du_local
+  gather_facts: false
+  vars_files:
+    - vars/profils.yml
+
+  tasks:
+    - name: Lire l'etat detaille des ports
+      arista.eos.eos_command:
+        commands:
+          - command: show interfaces
+            output: json
+      register: interfaces
+
+    - name: Garder les ports shutdown et les ports notconnect inactifs
+      ansible.builtin.set_fact:
+        ports_shutdown: >-
+          {{ interfaces.stdout[0].interfaces | dict2items
+             | selectattr('key', 'match', 'Ethernet')
+             | selectattr('value.interfaceStatus', 'equalto', 'disabled')
+             | map(attribute='key') | list | trier_interfaces }}
+        ports_notconnect: >-
+          {{ interfaces.stdout[0].interfaces | dict2items
+             | selectattr('key', 'match', 'Ethernet')
+             | selectattr('value.interfaceStatus', 'equalto', 'notconnect')
+             | selectattr('value.lastStatusChangeTimestamp', 'lt', now().timestamp() - (seuil_inactivite_jours | int) * 86400)
+             | map(attribute='key') | list | trier_interfaces }}
+
+    - name: Ports disponibles
+      ansible.builtin.debug:
+        msg: "shutdown : {{ ports_shutdown }} / notconnect inactifs : {{ ports_notconnect }}"
+
+- name: Choisir le port
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Regrouper les ports libres de tous les switchs du local
+      ansible.builtin.set_fact:
+        libres_shutdown: "{{ libres_shutdown | default([]) + hostvars[item].ports_shutdown | map('regex_replace', '^', item ~ ' ') | list }}"
+        libres_notconnect: "{{ libres_notconnect | default([]) + hostvars[item].ports_notconnect | map('regex_replace', '^', item ~ ' ') | list }}"
+      loop: "{{ groups['switchs_du_local'] | sort }}"
+
+    - name: Arreter si aucun port n'est disponible
+      ansible.builtin.fail:
+        msg: "Aucun port shutdown ni notconnect inactif dans le local {{ local }}"
+      when: (libres_shutdown + libres_notconnect) | length == 0
+
+    - name: Prendre un port shutdown en priorite, sinon un notconnect
+      ansible.builtin.set_fact:
+        choix_switch: "{{ (libres_shutdown + libres_notconnect)[0].split(' ')[0] }}"
+        choix_port: "{{ (libres_shutdown + libres_notconnect)[0].split(' ')[1] }}"
+
+    - name: Port choisi
+      ansible.builtin.debug:
+        msg: "Port choisi : {{ choix_port }} sur {{ choix_switch }}"
+
+- name: Montrer la configuration avant / apres
+  any_errors_fatal: true
+  hosts: switchs_du_local
+  gather_facts: false
+  vars_files:
+    - vars/profils.yml
+  vars:
+    prise: "{{ hostvars['localhost'].prise }}"
+    type: "{{ hostvars['localhost'].type }}"
+    choix_port: "{{ hostvars['localhost'].choix_port }}"
+
+  tasks:
+    - name: Lire la configuration actuelle du port
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ choix_port }}"
+      register: avant
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Afficher avant / apres
+      ansible.builtin.debug:
+        msg:
+          - "=== {{ inventory_hostname }} {{ choix_port }} : config actuelle ==="
+          - "{{ avant.stdout_lines[0] }}"
+          - "=== config qui va etre appliquee ==="
+          - "{{ lookup('ansible.builtin.template', 'templates/port.j2').splitlines() | reject('equalto', '') | list }}"
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Demander confirmation
+      ansible.builtin.pause:
+        prompt: "Appliquer cette configuration ? (o/n)"
+      register: confirmation
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Arreter si la reponse n'est pas oui
+      ansible.builtin.fail:
+        msg: "Configuration annulee, rien n'a ete modifie"
+      when:
+        - inventory_hostname == hostvars['localhost'].choix_switch
+        - confirmation.user_input | lower != 'o'
+
+    - name: Creer le dossier des sauvegardes
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Sauvegarder la config puis appliquer le profil sur le port
+      arista.eos.eos_config:
+        before:
+          - "default interface {{ choix_port }}"
+        parents: "interface {{ choix_port }}"
+        lines: "{{ lookup('ansible.builtin.template', 'templates/port.j2').splitlines() | reject('equalto', '') | reject('equalto', 'no shutdown') | list }}"
+        backup: true
+        backup_options:
+          dir_path: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}"
+          filename: "{{ inventory_hostname }}_{{ now(fmt='%Y%m%d-%H%M%S') }}.cfg"
+        save_when: modified
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Lire la config finale du port
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ choix_port }}"
+          - "show interfaces {{ choix_port }} status"
+      register: apres
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Afficher le resultat
+      ansible.builtin.debug:
+        msg: "{{ apres.stdout_lines }}"
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+- name: Mettre a jour le fichier Excel du local
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Trouver la ligne du port choisi dans l'Excel
+      ansible.builtin.set_fact:
+        ligne_port: "{{ item.ligne }}"
+      loop: "{{ excel.feuilles[choix_switch | upper] }}"
+      loop_control:
+        label: "{{ item.interface }}"
+      when: (item.interface | normaliser_interface) == (choix_port | normaliser_interface)
+
+    - name: Creer le dossier des sauvegardes Excel
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../backups/excel"
+        state: directory
+        mode: "0755"
+
+    - name: Sauvegarder le fichier Excel avant modification
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+        dest: "{{ playbook_dir }}/../backups/excel/{{ local }}_{{ now(fmt='%Y%m%d-%H%M%S') }}.xlsx"
+        remote_src: true
+        mode: "0644"
+
+    - name: Ecrire la prise sur la ligne du port
+      ecrire_excel:
+        fichier: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+        feuille: "{{ choix_switch | upper }}"
+        ligne: "{{ ligne_port | default(omit) }}"
+        interface: "{{ choix_port }}"
+        prise: "{{ prise | upper }}"
+        vlan: "{{ (lookup('ansible.builtin.file', 'vars/profils.yml') | from_yaml).profils[type].vlan_acces }}"
+        details: "{{ type }}"
+        effacer: "{{ doublons | default([]) }}"
+      register: maj
+
+    - name: Resultat
+      ansible.builtin.debug:
+        msg: "Excel {{ local }} mis a jour : feuille {{ choix_switch | upper }}, ligne {{ maj.ligne }} -> {{ prise | upper }} / {{ choix_port }} / {{ type }}"

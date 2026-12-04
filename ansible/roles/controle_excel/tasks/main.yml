@@ -1,0 +1,27 @@
+---
+# Lit l'Excel du local et cherche si la prise demandee y est deja notee
+
+- name: Lire le fichier Excel du local {{ local }}
+  lire_excel:
+    fichier: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+  register: excel
+
+- name: Signaler les interfaces illisibles dans l'Excel
+  ansible.builtin.debug:
+    msg: "Feuille {{ item.0.key }}, ligne {{ item.1.ligne }} : interface '{{ item.1.interface }}' non reconnue, ligne ignoree"
+  loop: "{{ excel.feuilles | dict2items | subelements('value') }}"
+  loop_control:
+    label: "{{ item.0.key }} ligne {{ item.1.ligne }}"
+  when: (item.1.interface | normaliser_interface) is none
+
+- name: Chercher la prise {{ prise }} dans le fichier
+  ansible.builtin.set_fact:
+    doublons: "{{ doublons | default([]) + [item.1 | combine({'switch': item.0.key | lower})] }}"
+  loop: "{{ excel.feuilles | dict2items | subelements('value') }}"
+  loop_control:
+    label: "{{ item.0.key }} ligne {{ item.1.ligne }}"
+  when: (item.1.prise or '') | upper == (prise | upper)
+
+- name: Resultat de la recherche
+  ansible.builtin.debug:
+    msg: "{{ 'Prise ' ~ prise ~ ' deja presente dans le fichier' if (doublons | default([])) else 'Prise ' ~ prise ~ ' absente du fichier, pas de doublon' }}"
