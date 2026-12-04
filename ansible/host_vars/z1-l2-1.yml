@@ -1,0 +1,5 @@
+# ports desactives sur ce switch
+ports_shutdown:
+  - Ethernet6
+  - Ethernet7
+  - Ethernet8

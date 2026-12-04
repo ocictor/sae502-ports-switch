@@ -1,0 +1,31 @@
+---
+# Met les switchs du labo dans leur etat de depart
+- name: Preparer les switchs du local Z1-L2
+  hosts: switchs
+  gather_facts: false
+
+  tasks:
+    - name: Creer les VLAN utilises par les profils
+      arista.eos.eos_vlans:
+        config:
+          - vlan_id: 10
+            name: PC
+          - vlan_id: 20
+            name: IMPRIMANTES
+          - vlan_id: 30
+            name: TELEPHONIE
+          - vlan_id: 40
+            name: WIFI
+        state: merged
+
+    - name: Desactiver les ports reserves
+      arista.eos.eos_interfaces:
+        config:
+          - name: "{{ item }}"
+            enabled: false
+        state: merged
+      loop: "{{ ports_shutdown }}"
+
+    - name: Enregistrer la configuration
+      arista.eos.eos_config:
+        save_when: modified
