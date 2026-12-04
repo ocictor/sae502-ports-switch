@@ -1,0 +1,7 @@
+# Local technique qui dessert chaque etage
+# cle : H + site (N = Nord, B = Bellevue) . batiment . etage
+locaux:
+  HN.A.1: Z1-L1
+  HN.A.2: Z1-L2
+  HN.B.1: Z1-L3
+  HB.1.2: Z2-L1

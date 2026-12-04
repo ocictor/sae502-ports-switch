@@ -1,0 +1,111 @@
+---
+# Configure une prise : a lancer avec
+# ansible-playbook configurer_prise.yml -e "prise=HN.A.2.125 type=imprimante" --ask-vault-pass
+# (local=... permet de forcer le local si besoin)
+
+- name: Verifier la demande et controler le fichier Excel
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/locaux.yml
+
+  tasks:
+    - name: Verifier que la demande est complete
+      ansible.builtin.assert:
+        that:
+          - prise is defined
+          - prise | upper is match('^H[NB]\.[A-Z0-9]+\.[0-9]+\.[0-9]+$')
+          - type is defined
+          - type in ['pc', 'imprimante', 'telephone', 'wifi']
+        fail_msg: "Prise au format Hx.y.z.www (ex : HN.A.2.105) et type pc, imprimante, telephone ou wifi"
+
+    - name: Trouver le local a partir de la prise
+      ansible.builtin.set_fact:
+        local: "{{ locaux[(prise | upper).split('.')[0:3] | join('.')] }}"
+      when:
+        - local is not defined
+        - ((prise | upper).split('.')[0:3] | join('.')) in locaux
+
+    - name: Arreter si l'etage n'est pas dans la table des locaux
+      ansible.builtin.fail:
+        msg: "Aucun local connu pour {{ (prise | upper).split('.')[0:3] | join('.') }} : ajoute-le dans vars/locaux.yml ou precise local=..."
+      when: local is not defined
+
+    - name: Local utilise
+      ansible.builtin.debug:
+        msg: "Prise {{ prise | upper }} -> local {{ local }}"
+
+    - name: Mettre les switchs du local dans un groupe
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: switchs_du_local
+      loop: "{{ groups['switchs'] | select('match', (local | lower) ~ '-') | list }}"
+
+    - name: Controler le fichier Excel
+      ansible.builtin.include_role:
+        name: controle_excel
+
+- name: Afficher l'etat reel des ports en doublon
+  hosts: switchs_du_local
+  gather_facts: false
+
+  vars:
+    mes_doublons: "{{ hostvars['localhost'].doublons | default([]) | selectattr('switch', 'equalto', inventory_hostname) | list }}"
+
+  tasks:
+    - name: Recuperer l'etat des ports du switch
+      arista.eos.eos_command:
+        commands:
+          - command: show interfaces status
+            output: json
+      register: etat
+      when: mes_doublons | length > 0
+
+    - name: Faire la correspondance entre les noms normalises et les vrais ports
+      ansible.builtin.set_fact:
+        ports: "{{ ports | default({}) | combine({(item.key | normaliser_interface): item.key}) }}"
+      loop: "{{ etat.stdout[0].interfaceStatuses | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - mes_doublons | length > 0
+        - item.key is match('Ethernet')
+
+    - name: Lire la configuration actuelle du port en doublon
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ ports[item.interface | normaliser_interface] }}"
+      register: config_port
+      loop: "{{ mes_doublons }}"
+      loop_control:
+        label: "{{ item.interface }}"
+
+    - name: Afficher le doublon
+      ansible.builtin.debug:
+        msg:
+          - "DOUBLON : la prise {{ item.item.prise }} est deja notee sur {{ inventory_hostname }}"
+          - "Dans l'Excel : interface '{{ item.item.interface }}', vlan {{ item.item.vlan }}, details '{{ item.item.details }}' (ligne {{ item.item.ligne }})"
+          - "Sur le switch : {{ ports[item.item.interface | normaliser_interface] }}, statut {{ etat.stdout[0].interfaceStatuses[ports[item.item.interface | normaliser_interface]].linkStatus }}"
+          - "Config actuelle du port :"
+          - "{{ item.stdout_lines[0] }}"
+      loop: "{{ config_port.results }}"
+      loop_control:
+        label: "{{ item.item.interface }}"
+
+- name: Demander quoi faire en cas de doublon
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Demander s'il faut continuer
+      ansible.builtin.pause:
+        prompt: "La prise {{ prise | upper }} est deja dans le fichier. Continuer quand meme ? (o/n)"
+      register: reponse
+      when: doublons | default([]) | length > 0
+
+    - name: Arreter si la reponse n'est pas oui
+      ansible.builtin.fail:
+        msg: "Arret demande, rien n'a ete modifie"
+      when:
+        - doublons | default([]) | length > 0
+        - reponse.user_input | lower != 'o'

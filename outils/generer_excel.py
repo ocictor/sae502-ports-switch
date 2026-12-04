@@ -7,22 +7,22 @@ ENTETE = ["prise", "interface", "vlan", "details"]
 
 FEUILLES = {
     "Z1-L2-1": [
-        ["101", "port 1", 10, "PC accueil"],
-        ["102", "Et2", 20, "Imprimante secretariat"],
+        ["HN.A.2.101", "port 1", 10, "PC accueil"],
+        ["HN.A.2.102", "Et2", 20, "Imprimante secretariat"],
         [None, "Ethernet3", None, None],
         # prise notee ici alors qu'elle n'est plus branchee : doublon a detecter
-        ["105", "port 4", 10, "PC bureau 12 (ancien)"],
+        ["HN.A.2.105", "port 4", 10, "PC bureau 12 (ancien)"],
         [None, "Gi1/0/5", None, None],
         [None, "port 6", None, None],
         [None, "Et7", None, None],
         [None, "ethernet 8", None, None],
     ],
     "Z1-L2-2": [
-        ["201", "port 1", 10, "PC infirmerie"],
+        ["HN.A.2.201", "port 1", 10, "PC infirmerie"],
         [None, "Et2", None, None],
         [None, "3", None, None],
         [None, "Gi1/0/4", None, None],
-        ["205", "port 5", 30, "Telephone salle de soins"],
+        ["HN.A.2.205", "port 5", 30, "Telephone salle de soins"],
     ],
 }
 
