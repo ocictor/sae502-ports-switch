@@ -1,0 +1,2 @@
+# pas de port desactive sur ce switch : il faudra prendre un notconnect
+ports_shutdown: []

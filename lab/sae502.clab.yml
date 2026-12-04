@@ -14,6 +14,15 @@ topology:
       image: alpine:3.20
 
   nodes:
+    # le poste de controle Ansible, avec le projet monte dedans
+    ansible:
+      kind: linux
+      image: sae502-ansible:1.0
+      mgmt-ipv4: 172.20.20.10
+      binds:
+        - ..:/projet
+      cmd: sleep infinity
+
     # les deux switchs du local (pas en stack)
     z1-l2-1:
       kind: arista_ceos
@@ -30,7 +39,33 @@ topology:
     pc2:
       kind: linux
 
+    # le brassage : des cables vers d'autres ports, dont certains
+    # debranches pour avoir des ports en notconnect
+    brassage-1:
+      kind: linux
+      exec:
+        - ip link set eth1 down
+        - ip link set eth2 down
+        - ip link set eth3 down
+    brassage-2:
+      kind: linux
+      exec:
+        - ip link set eth1 down
+        - ip link set eth2 down
+        - ip link set eth3 down
+
   links:
     - endpoints: ["z1-l2-1:eth1", "pc1:eth1"]
     - endpoints: ["z1-l2-1:eth2", "imprimante1:eth1"]
+    - endpoints: ["z1-l2-1:eth3", "brassage-1:eth1"]
+    - endpoints: ["z1-l2-1:eth4", "brassage-1:eth2"]
+    - endpoints: ["z1-l2-1:eth5", "brassage-1:eth3"]
+    - endpoints: ["z1-l2-1:eth6", "brassage-1:eth4"]
+    - endpoints: ["z1-l2-1:eth7", "brassage-1:eth5"]
+    - endpoints: ["z1-l2-1:eth8", "brassage-1:eth6"]
+
     - endpoints: ["z1-l2-2:eth1", "pc2:eth1"]
+    - endpoints: ["z1-l2-2:eth2", "brassage-2:eth1"]
+    - endpoints: ["z1-l2-2:eth3", "brassage-2:eth2"]
+    - endpoints: ["z1-l2-2:eth4", "brassage-2:eth3"]
+    - endpoints: ["z1-l2-2:eth5", "brassage-2:eth4"]
