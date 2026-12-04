@@ -199,3 +199,44 @@
         prompt: "Appliquer cette configuration ? (o/n)"
       register: confirmation
       when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Arreter si la reponse n'est pas oui
+      ansible.builtin.fail:
+        msg: "Configuration annulee, rien n'a ete modifie"
+      when:
+        - inventory_hostname == hostvars['localhost'].choix_switch
+        - confirmation.user_input | lower != 'o'
+
+    - name: Creer le dossier des sauvegardes
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Sauvegarder la config puis appliquer le profil sur le port
+      arista.eos.eos_config:
+        before:
+          - "default interface {{ choix_port }}"
+        parents: "interface {{ choix_port }}"
+        lines: "{{ lookup('ansible.builtin.template', 'templates/port.j2').splitlines() | reject('equalto', '') | reject('equalto', 'no shutdown') | list }}"
+        backup: true
+        backup_options:
+          dir_path: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}"
+          filename: "{{ inventory_hostname }}_{{ now(fmt='%Y%m%d-%H%M%S') }}.cfg"
+        save_when: modified
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Lire la config finale du port
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ choix_port }}"
+          - "show interfaces {{ choix_port }} status"
+      register: apres
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Afficher le resultat
+      ansible.builtin.debug:
+        msg: "{{ apres.stdout_lines }}"
+      when: inventory_hostname == hostvars['localhost'].choix_switch
