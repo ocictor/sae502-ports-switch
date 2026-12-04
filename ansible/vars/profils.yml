@@ -1,0 +1,16 @@
+# Configuration appliquee selon le type d'equipement
+# (VLAN crees par lab.yml : 10 PC, 20 imprimantes, 30 telephonie, 40 wifi)
+profils:
+  pc:
+    vlan_acces: 10
+  imprimante:
+    vlan_acces: 20
+  telephone:
+    # le PC branche derriere le telephone reste dans le VLAN 10
+    vlan_acces: 10
+    vlan_voix: 30
+  wifi:
+    vlan_acces: 40
+
+# un port notconnect n'est repris que s'il n'a pas bouge depuis ce nombre de jours
+seuil_inactivite_jours: 90

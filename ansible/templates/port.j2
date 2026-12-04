@@ -1,0 +1,13 @@
+{% set p = profils[type] %}
+description {{ prise | upper }} - {{ type }}
+{% if p.vlan_voix is defined %}
+switchport mode trunk phone
+switchport trunk native vlan {{ p.vlan_acces }}
+switchport phone vlan {{ p.vlan_voix }}
+{% else %}
+switchport mode access
+switchport access vlan {{ p.vlan_acces }}
+{% endif %}
+spanning-tree portfast
+spanning-tree bpduguard enable
+no shutdown

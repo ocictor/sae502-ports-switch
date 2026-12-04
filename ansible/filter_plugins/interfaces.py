@@ -40,4 +40,13 @@ def normaliser_interface(nom):
 
 class FilterModule:
     def filters(self):
-        return {"normaliser_interface": normaliser_interface}
+        return {"normaliser_interface": normaliser_interface, "trier_interfaces": trier_interfaces}
+
+
+def trier_interfaces(liste):
+    """Trie des noms de ports dans l'ordre membre/module/port."""
+    def cle(nom):
+        norme = normaliser_interface(nom) or ""
+        chiffres = norme.replace("te", "").split("/")
+        return [int(c) for c in chiffres if c.isdigit()] or [9999]
+    return sorted(liste, key=cle)

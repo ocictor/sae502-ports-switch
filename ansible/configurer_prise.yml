@@ -109,3 +109,93 @@
       when:
         - doublons | default([]) | length > 0
         - reponse.user_input | lower != 'o'
+
+- name: Lister les ports libres sur chaque switch du local
+  hosts: switchs_du_local
+  gather_facts: false
+  vars_files:
+    - vars/profils.yml
+
+  tasks:
+    - name: Lire l'etat detaille des ports
+      arista.eos.eos_command:
+        commands:
+          - command: show interfaces
+            output: json
+      register: interfaces
+
+    - name: Garder les ports shutdown et les ports notconnect inactifs
+      ansible.builtin.set_fact:
+        ports_shutdown: >-
+          {{ interfaces.stdout[0].interfaces | dict2items
+             | selectattr('key', 'match', 'Ethernet')
+             | selectattr('value.interfaceStatus', 'equalto', 'disabled')
+             | map(attribute='key') | list | trier_interfaces }}
+        ports_notconnect: >-
+          {{ interfaces.stdout[0].interfaces | dict2items
+             | selectattr('key', 'match', 'Ethernet')
+             | selectattr('value.interfaceStatus', 'equalto', 'notconnect')
+             | selectattr('value.lastStatusChangeTimestamp', 'lt', now().timestamp() - (seuil_inactivite_jours | int) * 86400)
+             | map(attribute='key') | list | trier_interfaces }}
+
+    - name: Ports disponibles
+      ansible.builtin.debug:
+        msg: "shutdown : {{ ports_shutdown }} / notconnect inactifs : {{ ports_notconnect }}"
+
+- name: Choisir le port
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Regrouper les ports libres de tous les switchs du local
+      ansible.builtin.set_fact:
+        libres_shutdown: "{{ libres_shutdown | default([]) + hostvars[item].ports_shutdown | map('regex_replace', '^', item ~ ' ') | list }}"
+        libres_notconnect: "{{ libres_notconnect | default([]) + hostvars[item].ports_notconnect | map('regex_replace', '^', item ~ ' ') | list }}"
+      loop: "{{ groups['switchs_du_local'] | sort }}"
+
+    - name: Arreter si aucun port n'est disponible
+      ansible.builtin.fail:
+        msg: "Aucun port shutdown ni notconnect inactif dans le local {{ local }}"
+      when: (libres_shutdown + libres_notconnect) | length == 0
+
+    - name: Prendre un port shutdown en priorite, sinon un notconnect
+      ansible.builtin.set_fact:
+        choix_switch: "{{ (libres_shutdown + libres_notconnect)[0].split(' ')[0] }}"
+        choix_port: "{{ (libres_shutdown + libres_notconnect)[0].split(' ')[1] }}"
+
+    - name: Port choisi
+      ansible.builtin.debug:
+        msg: "Port choisi : {{ choix_port }} sur {{ choix_switch }}"
+
+- name: Montrer la configuration avant / apres
+  hosts: switchs_du_local
+  gather_facts: false
+  vars_files:
+    - vars/profils.yml
+  vars:
+    prise: "{{ hostvars['localhost'].prise }}"
+    type: "{{ hostvars['localhost'].type }}"
+    choix_port: "{{ hostvars['localhost'].choix_port }}"
+
+  tasks:
+    - name: Lire la configuration actuelle du port
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ choix_port }}"
+      register: avant
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Afficher avant / apres
+      ansible.builtin.debug:
+        msg:
+          - "=== {{ inventory_hostname }} {{ choix_port }} : config actuelle ==="
+          - "{{ avant.stdout_lines[0] }}"
+          - "=== config qui va etre appliquee ==="
+          - "{{ lookup('ansible.builtin.template', 'templates/port.j2').splitlines() | reject('equalto', '') | list }}"
+      when: inventory_hostname == hostvars['localhost'].choix_switch
+
+    - name: Demander confirmation
+      ansible.builtin.pause:
+        prompt: "Appliquer cette configuration ? (o/n)"
+      register: confirmation
+      when: inventory_hostname == hostvars['localhost'].choix_switch
