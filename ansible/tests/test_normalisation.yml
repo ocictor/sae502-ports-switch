@@ -1,0 +1,28 @@
+---
+# Verifie que les differentes ecritures d'une interface sont bien reconnues
+- name: Tester la normalisation des interfaces
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    cas:
+      - { ecrit: "port 14", attendu: "1/0/14" }
+      - { ecrit: "Et14", attendu: "1/0/14" }
+      - { ecrit: "Ethernet14", attendu: "1/0/14" }
+      - { ecrit: "ethernet 8", attendu: "1/0/8" }
+      - { ecrit: "Gi1/0/14", attendu: "1/0/14" }
+      - { ecrit: "Gi2/0/14", attendu: "2/0/14" }
+      - { ecrit: "Fa0/14", attendu: "1/0/14" }
+      - { ecrit: "Te1/0/1", attendu: "te1/0/1" }
+      - { ecrit: "14", attendu: "1/0/14" }
+      - { ecrit: "bureau", attendu: null }
+
+  tasks:
+    - name: Comparer chaque ecriture au resultat attendu
+      ansible.builtin.assert:
+        that: (item.ecrit | normaliser_interface) == item.attendu
+        fail_msg: "{{ item.ecrit }} donne {{ item.ecrit | normaliser_interface }} au lieu de {{ item.attendu }}"
+        quiet: true
+      loop: "{{ cas }}"
+      loop_control:
+        label: "{{ item.ecrit }}"
