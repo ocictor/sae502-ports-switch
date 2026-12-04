@@ -12,3 +12,4 @@ lab/clab-*/
 *.retry
 __pycache__/
 .venv/
+backups/excel/

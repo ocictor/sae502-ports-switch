@@ -93,6 +93,7 @@
         label: "{{ item.item.interface }}"
 
 - name: Demander quoi faire en cas de doublon
+  any_errors_fatal: true
   hosts: localhost
   gather_facts: false
 
@@ -168,6 +169,7 @@
         msg: "Port choisi : {{ choix_port }} sur {{ choix_switch }}"
 
 - name: Montrer la configuration avant / apres
+  any_errors_fatal: true
   hosts: switchs_du_local
   gather_facts: false
   vars_files:
@@ -240,3 +242,45 @@
       ansible.builtin.debug:
         msg: "{{ apres.stdout_lines }}"
       when: inventory_hostname == hostvars['localhost'].choix_switch
+
+- name: Mettre a jour le fichier Excel du local
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Trouver la ligne du port choisi dans l'Excel
+      ansible.builtin.set_fact:
+        ligne_port: "{{ item.ligne }}"
+      loop: "{{ excel.feuilles[choix_switch | upper] }}"
+      loop_control:
+        label: "{{ item.interface }}"
+      when: (item.interface | normaliser_interface) == (choix_port | normaliser_interface)
+
+    - name: Creer le dossier des sauvegardes Excel
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../backups/excel"
+        state: directory
+        mode: "0755"
+
+    - name: Sauvegarder le fichier Excel avant modification
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+        dest: "{{ playbook_dir }}/../backups/excel/{{ local }}_{{ now(fmt='%Y%m%d-%H%M%S') }}.xlsx"
+        remote_src: true
+        mode: "0644"
+
+    - name: Ecrire la prise sur la ligne du port
+      ecrire_excel:
+        fichier: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+        feuille: "{{ choix_switch | upper }}"
+        ligne: "{{ ligne_port | default(omit) }}"
+        interface: "{{ choix_port }}"
+        prise: "{{ prise | upper }}"
+        vlan: "{{ (lookup('ansible.builtin.file', 'vars/profils.yml') | from_yaml).profils[type].vlan_acces }}"
+        details: "{{ type }}"
+        effacer: "{{ doublons | default([]) }}"
+      register: maj
+
+    - name: Resultat
+      ansible.builtin.debug:
+        msg: "Excel {{ local }} mis a jour : feuille {{ choix_switch | upper }}, ligne {{ maj.ligne }} -> {{ prise | upper }} / {{ choix_port }} / {{ type }}"
