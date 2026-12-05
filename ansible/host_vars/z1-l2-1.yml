@@ -3,3 +3,8 @@ ports_shutdown:
   - Ethernet6
   - Ethernet7
   - Ethernet8
+
+# ports deja utilises au depart (comme dans l'Excel)
+ports_occupes:
+  - { port: Ethernet1, prise: HN.A.2.101, type: pc }
+  - { port: Ethernet2, prise: HN.A.2.102, type: imprimante }

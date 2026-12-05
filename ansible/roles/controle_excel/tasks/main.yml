@@ -14,7 +14,7 @@
     label: "{{ item.0.key }} ligne {{ item.1.ligne }}"
   when: (item.1.interface | normaliser_interface) is none
 
-- name: Chercher la prise {{ prise }} dans le fichier
+- name: Chercher dans le fichier la prise {{ prise }}
   ansible.builtin.set_fact:
     doublons: "{{ doublons | default([]) + [item.1 | combine({'switch': item.0.key | lower})] }}"
   loop: "{{ excel.feuilles | dict2items | subelements('value') }}"

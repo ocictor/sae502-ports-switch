@@ -40,7 +40,8 @@ def normaliser_interface(nom):
 
 class FilterModule:
     def filters(self):
-        return {"normaliser_interface": normaliser_interface, "trier_interfaces": trier_interfaces}
+        return {"normaliser_interface": normaliser_interface, "trier_interfaces": trier_interfaces,
+                "exclure_interfaces": exclure_interfaces}
 
 
 def trier_interfaces(liste):
@@ -50,3 +51,9 @@ def trier_interfaces(liste):
         chiffres = norme.replace("te", "").split("/")
         return [int(c) for c in chiffres if c.isdigit()] or [9999]
     return sorted(liste, key=cle)
+
+
+def exclure_interfaces(liste, a_exclure):
+    """Retire de la liste les ports deja notes ailleurs, quel que soit leur format d'ecriture."""
+    exclus = {normaliser_interface(i) for i in a_exclure}
+    return [p for p in liste if normaliser_interface(p) not in exclus]

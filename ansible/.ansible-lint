@@ -1,0 +1,8 @@
+---
+# fichier chiffre avec ansible-vault, illisible sans le mot de passe
+exclude_paths:
+  - group_vars/switchs/vault.yml
+
+skip_list:
+  # "doublons" est le resultat du role controle_excel, relu par configurer_prise.yml
+  - var-naming[no-role-prefix]

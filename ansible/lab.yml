@@ -3,6 +3,8 @@
 - name: Preparer les switchs du local Z1-L2
   hosts: switchs
   gather_facts: false
+  vars_files:
+    - vars/profils.yml
 
   tasks:
     - name: Creer les VLAN utilises par les profils
@@ -17,6 +19,18 @@
           - vlan_id: 40
             name: WIFI
         state: merged
+
+    - name: Configurer les ports deja occupes comme dans l'Excel
+      arista.eos.eos_config:
+        parents: "interface {{ item.port }}"
+        lines: >-
+          {{ lookup('ansible.builtin.template', 'templates/port.j2', template_vars={'prise': item.prise, 'type': item.type}).splitlines()
+          | reject('equalto', '')
+          | reject('equalto', 'no shutdown')
+          | list }}
+      loop: "{{ ports_occupes }}"
+      loop_control:
+        label: "{{ item.port }} {{ item.prise }}"
 
     - name: Desactiver les ports reserves
       arista.eos.eos_interfaces:

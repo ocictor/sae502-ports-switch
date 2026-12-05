@@ -1,2 +1,7 @@
 # pas de port desactive sur ce switch : il faudra prendre un notconnect
 ports_shutdown: []
+
+# ports deja utilises au depart (comme dans l'Excel)
+ports_occupes:
+  - { port: Ethernet1, prise: HN.A.2.201, type: pc }
+  - { port: Ethernet5, prise: HN.A.2.205, type: telephone }
