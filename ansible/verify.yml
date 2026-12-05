@@ -1,0 +1,112 @@
+---
+# Verifie qu'une prise est coherente entre l'Excel et le switch
+# ansible-playbook verify.yml -e "prise=HN.A.2.140" --ask-vault-pass
+
+- name: Retrouver la prise dans l'Excel
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - vars/locaux.yml
+
+  tasks:
+    - name: Verifier le format de la prise
+      ansible.builtin.assert:
+        that:
+          - prise is defined
+          - prise | upper is match('^H[NB]\.[A-Z0-9]+\.[0-9]+\.[0-9]+$')
+        fail_msg: "Il faut une prise au format Hx.y.z.www"
+
+    - name: Trouver le local
+      ansible.builtin.set_fact:
+        local: "{{ locaux[(prise | upper).split('.')[0:3] | join('.')] }}"
+
+    - name: Lire l'Excel du local
+      lire_excel:
+        fichier: "{{ playbook_dir }}/../excel/{{ local }}.xlsx"
+      register: excel
+
+    - name: Chercher la prise dans l'Excel
+      ansible.builtin.set_fact:
+        trouvees: "{{ trouvees | default([]) + [item.1 | combine({'switch': item.0.key | lower})] }}"
+      loop: "{{ excel.feuilles | dict2items | subelements('value') }}"
+      loop_control:
+        label: "{{ item.0.key }} ligne {{ item.1.ligne }}"
+      when: (item.1.prise or '') | upper == (prise | upper)
+
+    - name: TEST - la prise est notee une seule fois dans l'Excel
+      ansible.builtin.assert:
+        that: trouvees | default([]) | length == 1
+        fail_msg: "La prise {{ prise | upper }} apparait {{ trouvees | default([]) | length }} fois dans l'Excel"
+        success_msg: "OK : une seule ligne pour {{ prise | upper }}"
+
+    - name: Mettre les switchs du local dans un groupe
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: switchs_du_local
+      loop: "{{ groups['switchs'] | select('match', (local | lower) ~ '-') | list }}"
+
+- name: Verifier le port de la prise sur le switch
+  hosts: switchs_du_local
+  gather_facts: false
+  vars:
+    ligne: "{{ hostvars['localhost'].trouvees[0] }}"
+
+  tasks:
+    - name: Lire l'etat des ports
+      arista.eos.eos_command:
+        commands:
+          - command: show interfaces status
+            output: json
+      register: etat
+      when: inventory_hostname == ligne.switch
+
+    - name: Retrouver le vrai nom du port
+      ansible.builtin.set_fact:
+        port_reel: "{{ item.key }}"
+      loop: "{{ etat.stdout[0].interfaceStatuses | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when:
+        - inventory_hostname == ligne.switch
+        - (item.key | normaliser_interface) == (ligne.interface | normaliser_interface)
+
+    - name: Lire la config du port
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ port_reel }}"
+      register: config
+      when: inventory_hostname == ligne.switch
+
+    - name: TEST - le port est actif, avec la bonne description et le bon VLAN
+      ansible.builtin.assert:
+        that:
+          - etat.stdout[0].interfaceStatuses[port_reel].linkStatus != 'disabled'
+          - ("description " ~ (ligne.prise | upper)) in config.stdout[0]
+          - ("access vlan " ~ ligne.vlan) in config.stdout[0] or ("phone vlan " ~ ligne.vlan) in config.stdout[0]
+        fail_msg: "{{ port_reel }} ne correspond pas a l'Excel (prise {{ ligne.prise }}, vlan {{ ligne.vlan }}) : {{ config.stdout_lines[0] }}"
+        success_msg: "OK : {{ inventory_hostname }} {{ port_reel }} correspond a l'Excel (prise {{ ligne.prise }}, vlan {{ ligne.vlan }})"
+      when: inventory_hostname == ligne.switch
+
+- name: Verifier que les ports occupes au depart n'ont pas ete touches
+  hosts: switchs_du_local
+  gather_facts: false
+
+  tasks:
+    - name: Lire la config des ports occupes
+      arista.eos.eos_command:
+        commands:
+          - "show running-config interfaces {{ item.port }}"
+      register: occupes
+      loop: "{{ ports_occupes }}"
+      loop_control:
+        label: "{{ item.port }}"
+
+    - name: TEST - chaque port occupe a toujours sa prise d'origine
+      ansible.builtin.assert:
+        that: ("description " ~ item.item.prise ~ " - " ~ item.item.type) in item.stdout[0]
+        quiet: true
+        fail_msg: "{{ item.item.port }} a ete modifie alors qu'il etait deja utilise"
+        success_msg: "OK : {{ item.item.port }} n'a pas ete touche ({{ item.item.prise }})"
+      loop: "{{ occupes.results }}"
+      loop_control:
+        label: "{{ item.item.port }}"

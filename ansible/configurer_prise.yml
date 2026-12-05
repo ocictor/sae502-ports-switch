@@ -85,7 +85,8 @@
         msg:
           - "DOUBLON : la prise {{ item.item.prise }} est deja notee sur {{ inventory_hostname }}"
           - "Dans l'Excel : interface '{{ item.item.interface }}', vlan {{ item.item.vlan }}, details '{{ item.item.details }}' (ligne {{ item.item.ligne }})"
-          - "Sur le switch : {{ ports[item.item.interface | normaliser_interface] }}, statut {{ etat.stdout[0].interfaceStatuses[ports[item.item.interface | normaliser_interface]].linkStatus }}"
+          - "Sur le switch : {{ ports[item.item.interface | normaliser_interface] }}"
+          - "Statut du port : {{ etat.stdout[0].interfaceStatuses[ports[item.item.interface | normaliser_interface]].linkStatus }}"
           - "Config actuelle du port :"
           - "{{ item.stdout_lines[0] }}"
       loop: "{{ config_port.results }}"
@@ -276,7 +277,11 @@
         ligne: "{{ ligne_port | default(omit) }}"
         interface: "{{ choix_port }}"
         prise: "{{ prise | upper }}"
-        vlan: "{{ (lookup('ansible.builtin.file', 'vars/profils.yml') | from_yaml).profils[type].vlan_acces }}"
+        vlan: >-
+          {{ (lookup('ansible.builtin.file', 'vars/profils.yml')
+          | from_yaml).profils[type].vlan_voix
+          | default((lookup('ansible.builtin.file', 'vars/profils.yml')
+          | from_yaml).profils[type].vlan_acces) }}
         details: "{{ type }}"
         effacer: "{{ doublons | default([]) }}"
       register: maj
