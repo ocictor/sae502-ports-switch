@@ -13,3 +13,7 @@ lab/clab-*/
 __pycache__/
 .venv/
 backups/excel/
+
+# sauvegardes de config generees par le playbook (on garde un exemple)
+backups/*/*.cfg
+!backups/z1-l2-1/z1-l2-1_20261204-222720.cfg

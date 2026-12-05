@@ -140,6 +140,15 @@
              | selectattr('value.lastStatusChangeTimestamp', 'lt', now().timestamp() - (seuil_inactivite_jours | int) * 86400)
              | map(attribute='key') | list | trier_interfaces }}
 
+    - name: Ecarter les ports qui ont deja une prise dans l'Excel
+      ansible.builtin.set_fact:
+        ports_shutdown: "{{ ports_shutdown | exclure_interfaces(ports_notes) }}"
+        ports_notconnect: "{{ ports_notconnect | exclure_interfaces(ports_notes) }}"
+      vars:
+        ports_notes: >-
+          {{ hostvars['localhost'].excel.feuilles[inventory_hostname | upper] | default([])
+          | selectattr('prise') | map(attribute='interface') | list }}
+
     - name: Ports disponibles
       ansible.builtin.debug:
         msg: "shutdown : {{ ports_shutdown }} / notconnect inactifs : {{ ports_notconnect }}"
